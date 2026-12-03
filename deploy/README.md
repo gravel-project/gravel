@@ -138,8 +138,8 @@ side, `gravel-cloudflared.container` runs a Cloudflare Tunnel whose origin is
 optional and wants the `gravel-tunnel-token` secret. Hidden Token Gaming's `deploy` repository
 parameterises these units for earth and adds the Tunnel hostnames.
 
-`make quadlet-check` dry-runs the units with the quadlet generator, with and without the backup
-set (CI does too).
+`make quadlet-check` dry-runs the units with the quadlet generator: on their own, with the backup
+set and with the observability set (CI does too).
 
 ## Backups
 
@@ -207,7 +207,7 @@ source that serves the same bytes by the same digest.
 | `gravel-hub`, `gravel-bot`, `gravel-postgres` | `ghcr.io/gravel-project/…` | gravel's own, cosign-signed on release |
 | Postgres 17 (the base of `gravel-postgres`; the stock unit; the test database in CI and the docs) | `ghcr.io/gravel-project/mirror/postgres:17` | copied weekly from AWS's mirror of the Docker Official Images (`public.ecr.aws/docker/library/postgres:17`; the digest is Docker Hub's) by `mirror.yml`, because ECR Public caps the data anonymous pulls may take and GitHub's shared runners hit it (#233). The Containerfile, the stock quadlet, `ci.yml`'s service and `observability/check.sh` pin one digest; Dependabot bumps the Containerfile and `TestPostgresPinsAgree` fails until the other three follow |
 | Prometheus | `quay.io/prometheus/prometheus` | the project publishes there beside Docker Hub, same digest |
-| Grafana, cloudflared | `ghcr.io/gravel-project/mirror/…` | they exist only on Docker Hub, so `.github/workflows/mirror.yml` copies the versions in `deploy/mirror/images.txt` weekly with `skopeo copy --all`, digest preserved; the packages are public |
+| Grafana, cloudflared, Caddy (the Compose tier) | `ghcr.io/gravel-project/mirror/…` | they exist only on Docker Hub, so `.github/workflows/mirror.yml` copies the versions in `deploy/mirror/images.txt` weekly with `skopeo copy --all`, digest preserved; the packages are public |
 | versitygw (the development object store) | `ghcr.io/versity/versitygw` | the project's own |
 
 A new image goes in this table; one that exists only on Docker Hub goes in `deploy/mirror/images.txt` too.

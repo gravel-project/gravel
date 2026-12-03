@@ -73,8 +73,11 @@ recording here is what the simulator answers as next.
 serverName, events[]}`, each event with `eventId`, `type`, `eventTime` (the game's clock in
 seconds, not a wall-clock time) and its type's own fields, kept whole (`Raw`) for a reader that
 knows the type. `serverId` is the host's id for the server (the Join-by-ID); `serverName` is the
-file's `EventFeedServerName`. Only `match_state` (`mapName`, `state`) is known: two at a server's
-start, `MatchState.PreMatch` then `MatchState.PreMatch.WaitingForWorldLoad`. The feed posts only
-when it has events: nothing for hours on an empty server. A kill's fields come from the first session with players: read
-the stored batches with `gravel-hub ingest export --server ID --redact`, add them as the adapter's
-fixtures (`adapters/wardogs/testdata/<build>/`) and teach `feed.go` the type.
+file's `EventFeedServerName`. Captured: `match_state` (`mapName`, `state`; two at a server's
+start, `MatchState.PreMatch` then `MatchState.PreMatch.WaitingForWorldLoad`),
+`player_joined`/`player_left` and `match_ended`. A kill (`killed`) has not been captured here: its
+fields are the War Dogs community's capture of CL-501228, as the comment in `feed.go` says. The
+feed posts only when it has events: nothing for hours on an empty server. When a session with
+players brings a kill, read the stored batches with `gravel-hub ingest export --server ID
+--redact` and add them as the adapter's fixtures (`adapters/wardogs/testdata/<build>/`) in place
+of `killed-synthetic.json`; a new type goes the same way, and `feed.go` learns it.

@@ -99,7 +99,8 @@ services:
     restart: unless-stopped
 
   # The Discord bot (docs/bot.md), opt-in: `podman compose --profile bot up`. Needs deploy/bot.yaml
-  # filled in and the two secrets below created (make bot-register prints the hub credentials).
+  # filled in and the two secrets below created (`gravel-hub apps create` prints the hub
+  # credentials).
   bot:
     image: localhost/gravel-bot:dev
     profiles: ["bot"]
