@@ -130,7 +130,7 @@ metrics:                         # the store /admin/metrics reads (ADR-0030); om
   timeout: 10s                   # one query against the store
 ```
 
-**Secrets.** Eight, each with the same precedence: the environment variable, then the `*_file`
+**Secrets.** Each has the same precedence: the environment variable, then the `*_file`
 key (a podman secret mount), then the inline key, which is for development only.
 
 | Secret | Environment | File key | Inline key |
@@ -142,6 +142,7 @@ key (a podman secret mount), then the inline key, which is for development only.
 | Lease key (optional; at least 32 characters, `openssl rand -hex 32`) | `GRAVEL_LEASE_KEY` | `leases.key_file` | `leases.key` |
 | Demo bucket's access key and secret (with `demos.bucket`) | `GRAVEL_DEMOS_ACCESS_KEY`, `GRAVEL_DEMOS_SECRET_KEY` | `demos.access_key_file`, `demos.secret_key_file` | `demos.access_key`, `demos.secret_key` |
 | SMTP password (with `notify.smtp.username`) | `GRAVEL_SMTP_PASSWORD` | `notify.smtp.password_file` | `notify.smtp.password` |
+| Metrics store's bearer token (optional, with `metrics.query_url`) | `GRAVEL_METRICS_BEARER_TOKEN` | `metrics.bearer_token_file` | none |
 
 A notifier's secret is a file only (`notify.secrets.<name>.file`), one per notifier, so it has no
 environment variable or inline key.
@@ -999,7 +1000,7 @@ beats it. An expectation doesn't unpark a server: start it as well. An unparked 
 (`host_expect`).
 
 ```sh
-curl -s -X POST -H 'Content-Type: application/json' -b "gravel_session=…" \
+curl -s -X POST -H 'Content-Type: application/json' -b "__Host-gravel_session=…" \
   -d '{"server_id":"cs2-1","desired":"running"}' https://app.example.com/gravel.hub.v1.ServerHostService/SetServerHostDesired
 ```
 
@@ -2445,7 +2446,7 @@ and the digest-pin procedure.
 | `gravel_database_size_bytes` | gauge | | `pg_database_size` of the hub's database | when `gravel_store_stats_readable` is 0 |
 | `gravel_store_stats_readable` | gauge | | 1 when the three above were read at this scrape (2 s limit), 0 when the database did not answer | never |
 | `gravel_backup_*`, `gravel_wal_*` | | | the backup status file and `pg_stat_archiver` | see [Backups](#backups-adr-0006) |
-| `gravel_hub_jobs_total` | counter | `job` (`prune`, `servers_reconcile`, `server_poll`; stored by Prometheus as `exported_job`, since the scrape's own `job` wins), `result` (`ok`, `error`) | background job runs; a failure is retried with backoff and never stops the hub | until a job's first run |
+| `gravel_hub_jobs_total` | counter | `job` (the job's name, such as `prune`, `servers_reconcile` or `stats_rollup`; every server's poll counts as `server_poll` and its build watch as `server_build`; stored by Prometheus as `exported_job`, since the scrape's own `job` wins), `result` (`ok`, `error`) | background job runs; a failure is retried with backoff and never stops the hub | until a job's first run |
 | `gravel_hub_job_last_success_timestamp_seconds` | gauge | `job` (stored as `exported_job`) | when each job last ran without an error | until a job's first success |
 | `gravel_server_reachable` | gauge | `server`, `game` | 1 while a server answers its polls, 0 after two failed polls in a row | until the server's first poll; gone when it is removed |
 | `gravel_server_players`, `gravel_server_max_players` | gauge | `server`, `game` | players on, and public slots, at the last successful poll | until the first successful poll |

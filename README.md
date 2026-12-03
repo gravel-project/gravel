@@ -165,12 +165,12 @@ One protobuf definition serves gRPC, gRPC-Web, and plain HTTP-JSON. No separate 
 
 ## Run the hub
 
-Go 1.26 and podman (with podman-compose) are the prerequisites; `make tools` installs the pinned CLIs into `.bin/`.
+Go 1.26, Node.js (the version in `web/admin/.nvmrc`) and podman (with podman-compose) are the prerequisites; `make tools` installs the pinned CLIs into `.bin/`.
 
 ```sh
 make up          # build the image with ko, create dev secrets, start hub + Postgres 17, wait for /readyz
 curl http://127.0.0.1:8080/healthz
-make check       # what CI runs: gofmt, vet, buf lint, golangci-lint, govulncheck, generate drift, tests, quadlet dry-run
+make check       # what CI runs: gofmt, vet, buf lint, golangci-lint, govulncheck, generate drift, the dashboard's checks and build, tests, quadlet dry-run
 make down
 ```
 

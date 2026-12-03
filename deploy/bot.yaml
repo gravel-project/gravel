@@ -1,7 +1,7 @@
 # gravel-bot for the compose stack (`make up` with the `bot` profile: `podman compose --profile bot up`).
 # Fill the Discord application in (docs/bot.md, "The Discord application") and register the bot
-# with the hub first: `make bot-register` prints the client id and secret once. Reference:
-# docs/bot.md.
+# with the hub first: `gravel-hub apps create --name bot --scopes identity:read` prints the client
+# id and secret once. Reference: docs/bot.md.
 version: 1
 
 discord:
