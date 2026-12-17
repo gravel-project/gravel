@@ -23,6 +23,7 @@ patch release is everything else.
 
 ### Removed
 
+- Dependabot's configuration, ahead of development moving to the maintainer's GitLab, where Renovate opens the dependency updates (Go modules, the workflow actions that still run on GitHub, the Postgres 17 digest). Its open pull requests were closed.
 - **Breaking:** `users.roles`, ADR-0013's moderator column, is dropped by migration 00039 (#199; `instant`, since Postgres only marks the column dropped). gravel has neither read nor written it since #185, whose migration 00025 copied it into `role_grants`, so only something outside gravel reading the table directly notices. `TestDropUsersRolesMigration` takes a database down to 00038 and back; going down puts `moderator` back for every instance-wide moderator grant.
 
 ### Fixed
