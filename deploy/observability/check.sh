@@ -18,8 +18,21 @@ pod="gravel-observability-check-$$"
 work="$(mktemp -d)"
 
 cleanup() {
+  status=$?
+  # On a failure, what the pod's services said, before the pod and its logs are gone.
+  if [[ $status -ne 0 ]]; then
+    # Warnings and errors first (a flood of requests can push the startup out of any tail), then
+    # the last lines.
+    for c in grafana hub prometheus; do
+      echo "--- $pod-$c: warnings and errors (first 60)"
+      podman logs "$pod-$c" 2>&1 | grep -iE 'level=(warn|error)|"level":"(warn|error)"' | head -60 || true
+      echo "--- $pod-$c: last 20 lines"
+      podman logs --tail 20 "$pod-$c" 2>&1 || true
+    done
+  fi
   podman pod rm -f -t 2 "$pod" >/dev/null 2>&1 || true
   rm -rf -- "$work"
+  exit "$status"
 }
 trap cleanup EXIT
 
@@ -74,6 +87,21 @@ wait_for() { # url name
 }
 wait_for "http://127.0.0.1:$hub_port/readyz" hub
 wait_for "http://127.0.0.1:$grafana_port/api/health" grafana
+# Healthy is not ready: Grafana answers /api/health before its data source plugins are registered,
+# and a query before then gets "Plugin not registered". Wait for the provisioned data source itself
+# to answer its health check (it queries Prometheus through the plugin).
+started=$SECONDS
+for i in $(seq 1 120); do
+  curl -sf -o /dev/null -u "admin:$password" "http://127.0.0.1:$grafana_port/api/datasources/uid/gravel-prometheus/health" && break
+  if [[ $i -eq 120 ]]; then
+    echo "grafana's Prometheus data source did not answer in 120 s:"
+    curl -s -u "admin:$password" "http://127.0.0.1:$grafana_port/api/datasources/uid/gravel-prometheus/health" || true
+    echo
+    exit 1
+  fi
+  sleep 1
+done
+echo "grafana's Prometheus data source answered $((SECONDS - started)) s after grafana was healthy"
 
 # Traffic for the HTTP and API panels: health probes, pages (which call the API in process), a 404.
 for _ in $(seq 1 15); do
