@@ -53,7 +53,7 @@ podman run -d --pod "$pod" --name "$pod-prometheus" -v "$work/prometheus.yml:/et
   "$prometheus_image" --config.file=/etc/prometheus/prometheus.yml --web.listen-address=127.0.0.1:9092 >/dev/null
 podman run -d --pod "$pod" --name "$pod-grafana" \
   -e GF_SECURITY_ADMIN_PASSWORD="$password" -e GF_ANALYTICS_REPORTING_ENABLED=false -e GF_ANALYTICS_CHECK_FOR_UPDATES=false \
-  -e GF_ANALYTICS_CHECK_FOR_PLUGIN_UPDATES=false -e GF_NEWS_NEWS_FEED_ENABLED=false -e GRAVEL_PROMETHEUS_URL=http://127.0.0.1:9092 \
+  -e GF_ANALYTICS_CHECK_FOR_PLUGIN_UPDATES=false -e GF_NEWS_NEWS_FEED_ENABLED=false -e GF_PLUGINS_PREINSTALL_DISABLED=true -e GRAVEL_PROMETHEUS_URL=http://127.0.0.1:9092 \
   -v "$here/grafana/provisioning:/etc/grafana/provisioning:ro,Z" -v "$here/grafana/dashboards:/etc/grafana/dashboards/gravel:ro,Z" \
   "$grafana_image" >/dev/null
 for i in $(seq 1 60); do

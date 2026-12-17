@@ -26,6 +26,9 @@ Environment=GF_ANALYTICS_REPORTING_ENABLED=false
 Environment=GF_ANALYTICS_CHECK_FOR_UPDATES=false
 Environment=GF_ANALYTICS_CHECK_FOR_PLUGIN_UPDATES=false
 Environment=GF_NEWS_NEWS_FEED_ENABLED=false
+# The plugins are the image's: no download of newer ones at each start (Grafana 13 updates its
+# preinstalled plugins in the background, restarting each while the dashboards may be querying it).
+Environment=GF_PLUGINS_PREINSTALL_DISABLED=true
 HealthCmd=["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:3000/api/health"]
 HealthInterval=30s
 HealthTimeout=3s
