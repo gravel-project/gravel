@@ -75,10 +75,10 @@ changed since the previous `v*` tag, and otherwise skips the build and names the
 the run's summary. The current `gravel-postgres` is the gravel version that last changed it, and
 `:latest` points at it; there is no `gravel-postgres:X.Y.Z` for a release that didn't.
 
-Postgres patches still arrive: Dependabot watches the `FROM` digest in
-`deploy/postgres/Containerfile` and opens a PR that changes the directory, so the next planned
+Postgres patches still arrive: Renovate, on the maintainer's GitLab where development happens,
+watches the mirror's Postgres 17 digest and opens a merge request that moves it, so the next planned
 release publishes a new image. It ignores major versions; moving to Postgres 18 is a data upgrade
-and a deliberate PR. A change under `deploy/postgres/` (or to `release.yml`) runs the same
+and a deliberate change. A change under `deploy/postgres/` (or to `release.yml`) runs the same
 multi-arch build in CI's `release-config` job, without pushing.
 
 ## Verify an image

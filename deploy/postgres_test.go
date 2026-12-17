@@ -8,9 +8,9 @@ import (
 )
 
 // Postgres 17 comes from gravel's mirror on ghcr.io, pinned to one digest everywhere (#233).
-// Dependabot bumps the Containerfile alone; this fails until the others follow, so a host, CI and
-// the release never run different Postgres builds, and nothing pulls from ECR Public, which caps
-// anonymous pulls.
+// A dependency update that moves one pin alone fails here until the others follow, so a host, CI
+// and the release never run different Postgres builds, and nothing pulls from ECR Public, which
+// caps anonymous pulls.
 func TestPostgresPinsAgree(t *testing.T) {
 	const image = "ghcr.io/gravel-project/mirror/postgres:17"
 	pinned := regexp.MustCompile(regexp.QuoteMeta(image) + `@(sha256:[0-9a-f]{64})`)
