@@ -1,0 +1,387 @@
+# CI on the maintainer's GitLab (gitlab.jomkz.com), on its runner machines: Ubuntu 24.04 VMs, the
+# shell executor, Docker 29, rootless podman 4.9 and passwordless sudo, one job at a time per
+# machine, and /dev/kvm on neptune's (the default pool; no job names a runner tag). The jobs are
+# .github/workflows/ci.yml's, with the same names and the same make targets:
+#
+#   go             fmt-check, vet, build, test (race detector)
+#   lint           golangci-lint at the Makefile's pin
+#   admin          the admin dashboard: lint, typecheck, Vitest with axe, build, the CSP check
+#   vuln           govulncheck at the Makefile's pin
+#   proto          buf lint, generated code current, buf breaking against main (the `breaking`
+#                  label: .github/scripts/proto-breaking.sh)
+#   quadlet        the quadlet units dry-run
+#   images         the hub and bot images with ko, each run once (ci.yml's `image`: GitLab keeps
+#                  that name for its own keyword)
+#   integration    every test against a real Postgres (gravel's mirrored image, by digest)
+#   unplug         H1's gate against a real Postgres
+#   backup         the restore drill (podman)
+#   compose        the Compose tier's checks and drill (docker compose)
+#   observability  promtool over the scrape configs and every panel's query, then the dashboards
+#                  against a live hub (podman)
+#   a11y           axe over the pages and the dashboard, on the runner's Chrome for Testing
+#   hub-vm         the hub host's cloud-init document booted under KVM, then recreated on its disk
+#   release-config goreleaser check; the gravel-postgres multi-arch build when deploy/postgres or
+#                  release.yml changed
+#
+# In merge request pipelines also: a DCO sign-off on every commit (as pr-checks.yml's dco job),
+# and the two rules from the framework's hub, a Conventional title and a CHANGELOG.md entry unless
+# the merge request carries the no-changelog label (pr-checks.yml's title and changelog).
+#
+# What stays on GitHub: releases (release.yml: goreleaser, the images on GHCR signed keyless
+# through GitHub's OIDC), ci.yml's publish job (images from main, signed the same way) and the
+# weekly mirror.yml, all of which need GitHub's OIDC or GitHub's packages. GitHub's main is pushed
+# at each release (docs/releasing.md), and ci.yml runs there again then.
+#
+# Tools: Go is the toolchain go.mod names, Node the release .nvmrc names; both, buildx and compose,
+# and goreleaser are fetched once per machine, pinned and checked against their published SHA-256,
+# into the runner's home. The Makefile's own pins (buf, golangci-lint, ko, templ, govulncheck, axe)
+# are installed by make as on a workstation.
+
+include:
+  - project: mkzsystems/pm-framework
+    ref: main
+    file: ci/policy.yml
+
+workflow:
+  rules:
+    - if: $CI_PIPELINE_SOURCE == "merge_request_event"
+    - if: $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH
+
+variables:
+  GO_VERSION: "1.26.12"
+  # go1.26.12.linux-amd64.tar.gz, from https://go.dev/dl/
+  GO_SHA256: "625e6b3f7170876645a980a9c5813c1bba8b3182ba2d06f002b8dcbb599b9f1f"
+  # web/admin/.nvmrc names the major (24); this is its release. From SHASUMS256.txt for
+  # node-v24.22.3-linux-x64.tar.xz.
+  NODE_VERSION: "24.22.3"
+  NODE_SHA256: "4f2b175a6d53a5c617a80dba2676238a0688cef28c6da4eba35c7d844e66fcfb"
+  # Docker's CLI plugins; the runner machines have the Docker engine and CLI only.
+  BUILDX_VERSION: "v0.39.1"
+  BUILDX_SHA256: "903090816da68f8bc1a2ff5346dd163a5adacfce4548d003c75df42cd47a9bf4"
+  COMPOSE_VERSION: "v5.8.1"
+  COMPOSE_SHA256: "cf2713394ca63900da5d00e0be12045634cea93a504e1ab2f2ae24eed7f2d359"
+  # QEMU's binfmt handlers for the arm64 half of gravel-postgres (docker/setup-qemu-action's job).
+  BINFMT_IMAGE: "tonistiigi/binfmt:qemu-v10.2.3@sha256:400a4873b838d1b89194d982c45e5fb3cda4593fbfd7e08a02e76b03b21166f0"
+  # release.yml's goreleaser-action asks for "~> v2.18", the newest v2: this is it on 2026-12-16.
+  # From the release's checksums.txt.
+  GORELEASER_VERSION: "v2.20.6"
+  GORELEASER_SHA256: "73322553fcadde34cb79b8f889d97f08065d9eb33d54aa99a14500fd3c3def02"
+  # The integration and unplug jobs' database: ci.yml's service image, the same digest
+  # (deploy/postgres_test.go, TestPostgresPinsAgree).
+  POSTGRES_IMAGE: "ghcr.io/gravel-project/mirror/postgres:17@sha256:31ba9c94a03ada9988f2bb493a22a75eef3a185884533e5cdbcd498ea835b08f"
+
+.go:
+  before_script:
+    - |
+      want="$(awk '$1 == "toolchain" {print $2}' go.mod)"
+      if [ "go$GO_VERSION" != "$want" ]; then
+        echo "go.mod's toolchain is $want, but this pipeline pins go$GO_VERSION."
+        echo "Update GO_VERSION and GO_SHA256 in .gitlab-ci.yml."
+        exit 1
+      fi
+      d="$HOME/.local/go/$GO_VERSION"
+      if [ ! -x "$d/bin/go" ]; then
+        mkdir -p "$HOME/.local/go"
+        t="$(mktemp)"
+        curl -fsSLo "$t" "https://go.dev/dl/go${GO_VERSION}.linux-amd64.tar.gz"
+        echo "$GO_SHA256  $t" | sha256sum -c -
+        # Unpacked beside its place and moved in whole, so two jobs starting at once cannot
+        # leave half a toolchain behind.
+        new="$(mktemp -d "$HOME/.local/go/.new.XXXXXX")"
+        tar -xzf "$t" -C "$new" --strip-components=1 && rm -f "$t"
+        mv -T "$new" "$d" 2>/dev/null || rm -rf "$new"
+      fi
+      export PATH="$d/bin:$PATH" GOTOOLCHAIN=local
+    - go version
+
+.node:
+  before_script:
+    - |
+      want="$(cat web/admin/.nvmrc)"
+      if [ "${NODE_VERSION%%.*}" != "$want" ]; then
+        echo "web/admin/.nvmrc names Node $want, but this pipeline pins $NODE_VERSION."
+        echo "Update NODE_VERSION and NODE_SHA256 in .gitlab-ci.yml."
+        exit 1
+      fi
+      d="$HOME/.local/node/$NODE_VERSION"
+      if [ ! -x "$d/bin/node" ]; then
+        mkdir -p "$HOME/.local/node"
+        t="$(mktemp)"
+        curl -fsSLo "$t" "https://nodejs.org/dist/v${NODE_VERSION}/node-v${NODE_VERSION}-linux-x64.tar.xz"
+        echo "$NODE_SHA256  $t" | sha256sum -c -
+        new="$(mktemp -d "$HOME/.local/node/.new.XXXXXX")"
+        tar -xJf "$t" -C "$new" --strip-components=1 && rm -f "$t"
+        mv -T "$new" "$d" 2>/dev/null || rm -rf "$new"
+      fi
+      export PATH="$d/bin:$PATH"
+    - node --version
+
+.go-node:
+  before_script:
+    - !reference [.go, before_script]
+    - !reference [.node, before_script]
+
+# buildx and compose for this job only: DOCKER_CONFIG points the CLI at a directory of its own
+# per pair of versions, so nothing another project's job sees changes.
+.docker-plugins:
+  before_script:
+    - |
+      export DOCKER_CONFIG="$HOME/.local/docker-cli/buildx-${BUILDX_VERSION}-compose-${COMPOSE_VERSION}"
+      p="$DOCKER_CONFIG/cli-plugins"
+      if [ ! -x "$p/docker-buildx" ] || [ ! -x "$p/docker-compose" ]; then
+        mkdir -p "$p"
+        t="$(mktemp)"
+        curl -fsSLo "$t" "https://github.com/docker/buildx/releases/download/${BUILDX_VERSION}/buildx-${BUILDX_VERSION}.linux-amd64"
+        echo "$BUILDX_SHA256  $t" | sha256sum -c -
+        install -m 0755 "$t" "$p/docker-buildx"
+        curl -fsSLo "$t" "https://github.com/docker/compose/releases/download/${COMPOSE_VERSION}/docker-compose-linux-x86_64"
+        echo "$COMPOSE_SHA256  $t" | sha256sum -c -
+        install -m 0755 "$t" "$p/docker-compose" && rm -f "$t"
+      fi
+    - docker buildx version
+    - docker compose version
+
+# podman as GitHub's runners have it. The runner machines install podman with --no-install-recommends,
+# and their podman uses the CNI network backend, under which containers on a podman network cannot
+# find each other by name: the backup drill's Postgres reaches its S3 store as <name>-store, and
+# hangs at its first shutdown with the WAL it could not archive. So this job brings what Ubuntu's
+# podman recommends (netavark, aardvark-dns, catatonit, the init of a pod's pause image) and points
+# its own podman at netavark through CONTAINERS_CONF_OVERRIDE: nothing changes for another
+# project's job on the same machine, whose podman stays on CNI. When the machines' own podman is on
+# netavark (the maintainer's infra#265), this step can go.
+.podman:
+  before_script:
+    - |
+      missing=""
+      for pkg in netavark aardvark-dns catatonit; do dpkg -s "$pkg" >/dev/null 2>&1 || missing="$missing $pkg"; done
+      if [ -n "$missing" ]; then
+        sudo apt-get -o DPkg::Lock::Timeout=300 update -q
+        sudo apt-get -o DPkg::Lock::Timeout=300 install -y -q $missing
+      fi
+      conf="$(mktemp)"
+      printf '[network]\nnetwork_backend = "netavark"\n' > "$conf"
+      export CONTAINERS_CONF_OVERRIDE="$conf"
+      backend="$(podman info --format '{{.Host.NetworkBackend}}')"
+      [ "$backend" = netavark ] || { echo "podman's network backend is $backend, not netavark"; exit 1; }
+    - podman --version
+
+# A Postgres of this job's own, on a port Docker picks, as ci.yml's service container was.
+# A job takes its before_script and after_script by !reference, which brings no variables: the name
+# is spelled out in both.
+.postgres:
+  before_script:
+    - |
+      PG_NAME="gravel-pg-$CI_JOB_ID"
+      docker run -d --name "$PG_NAME" -p 127.0.0.1::5432 \
+        -e POSTGRES_USER=gravel -e POSTGRES_PASSWORD=gravel -e POSTGRES_DB=gravel "$POSTGRES_IMAGE" >/dev/null
+      ready=""
+      for i in $(seq 1 60); do
+        if docker exec "$PG_NAME" pg_isready -U gravel -d gravel -h 127.0.0.1 >/dev/null 2>&1; then ready=yes; break; fi
+        sleep 1
+      done
+      [ -n "$ready" ] || { docker logs "$PG_NAME"; echo "Postgres did not become ready"; exit 1; }
+      port="$(docker port "$PG_NAME" 5432/tcp | head -1 | sed 's/.*://')"
+      export GRAVEL_TEST_DATABASE_URL="postgres://gravel:gravel@127.0.0.1:${port}/gravel?sslmode=disable"
+      echo "Postgres on 127.0.0.1:$port"
+  after_script:
+    - docker rm -f "gravel-pg-$CI_JOB_ID" >/dev/null 2>&1 || true
+
+go:
+  extends: .go-node
+  script:
+    - make fmt-check vet build test
+
+lint:
+  extends: .go
+  script:
+    - make lint
+
+admin:
+  extends: .go-node
+  script:
+    - make admin-check admin
+    - GRAVEL_ADMIN_BUILT=1 go test -count=1 ./internal/web/admin/
+
+vuln:
+  extends: .go
+  script:
+    - make vuln
+
+proto:
+  extends: .go
+  variables:
+    GIT_DEPTH: 0 # buf breaking compares against origin/main
+  script:
+    - git fetch -q --no-tags origin "+refs/heads/$CI_DEFAULT_BRANCH:refs/remotes/origin/$CI_DEFAULT_BRANCH"
+    - make proto-lint generate-check
+    # The merge request's labels, as GitLab gives them (comma-separated); none on main.
+    - LABELS="${CI_MERGE_REQUEST_LABELS:-}" .github/scripts/proto-breaking.sh
+
+quadlet:
+  extends: .podman
+  script:
+    - make quadlet-check
+
+images:
+  extends: .go-node
+  before_script:
+    - !reference [.go-node, before_script]
+    - !reference [.podman, before_script]
+  script:
+    - make image bot-image
+    - podman run --rm localhost/gravel-hub:dev version
+    - podman run --rm localhost/gravel-bot:dev version
+  after_script:
+    - podman image rm -f localhost/gravel-hub:dev localhost/gravel-bot:dev >/dev/null 2>&1 || true
+
+integration:
+  extends: .go
+  before_script:
+    - !reference [.go, before_script]
+    - !reference [.postgres, before_script]
+  script:
+    - make test-integration
+  after_script:
+    - !reference [.postgres, after_script]
+
+unplug:
+  extends: .go-node
+  before_script:
+    - !reference [.go-node, before_script]
+    - !reference [.postgres, before_script]
+  script:
+    - make unplug
+  after_script:
+    - !reference [.postgres, after_script]
+
+backup:
+  extends: .go-node
+  before_script:
+    - !reference [.go-node, before_script]
+    - !reference [.podman, before_script]
+  script:
+    - make backup-drill
+
+compose:
+  extends: .go
+  before_script:
+    - !reference [.go, before_script]
+    - !reference [.docker-plugins, before_script]
+  script:
+    - make compose-check
+    - make compose-drill
+
+observability:
+  extends: .go-node
+  before_script:
+    - !reference [.go-node, before_script]
+    - !reference [.podman, before_script]
+  script:
+    # promtool from the pinned Prometheus image: both scrape configs, then every panel's query as a
+    # recording rule (internal/tools/dashboards rules), so a PromQL typo fails here.
+    - |
+      image="$(sed -n 's/^Image=//p' deploy/quadlet/observability/gravel-prometheus.container)"
+      for f in deploy/observability/prometheus/*.yml; do
+        podman run --rm -v "$PWD/$f:/p.yml:ro" --entrypoint promtool "$image" check config /p.yml
+      done
+      rules="$(mktemp -d)/dashboards.rules.yml"
+      go run ./internal/tools/dashboards rules > "$rules"
+      podman run --rm -v "$rules:/r.yml:ro" --entrypoint promtool "$image" check rules /r.yml
+    # Postgres, the hub, Prometheus and Grafana in a pod: provisioning loads cleanly and every hub
+    # panel has data or is marked optional (deploy/observability/check.sh).
+    - make observability-check
+
+a11y:
+  extends: .go-node
+  script:
+    # The runner's Chrome for Testing and the ChromeDriver of the same release (its bundled one
+    # drifts); the newest, when a machine has more than one.
+    - |
+      cft="$(ls -d /opt/chrome-for-testing/*/ | sort -V | tail -1)"
+      export AXE_CHROME_PATH="${cft}chrome-linux64/chrome" AXE_CHROMEDRIVER_PATH="${cft}chromedriver-linux64/chromedriver"
+      "$AXE_CHROME_PATH" --version
+      "$AXE_CHROMEDRIVER_PATH" --version
+    - make a11y
+
+# A hub host from its cloud-init document (ADR-0020): Fedora Cloud under KVM, the stock profile
+# booted to a ready hub, then a new instance on the same data disk with the same database and
+# secrets. The Fedora image (about 500 MB) stays in ~/.cache/gravel/hub-vm on each machine.
+hub-vm:
+  extends: .go
+  timeout: 40 minutes
+  script:
+    - |
+      [ -e /dev/kvm ] || { echo "no /dev/kvm on $(hostname): this job needs a machine with nested KVM (infra ci/runners/README.md, Nested KVM)"; exit 1; }
+      sudo chmod 0666 /dev/kvm
+      if ! command -v qemu-system-x86_64 >/dev/null || ! command -v qemu-img >/dev/null || ! command -v genisoimage >/dev/null; then
+        sudo apt-get -o DPkg::Lock::Timeout=300 update -q
+        sudo apt-get -o DPkg::Lock::Timeout=300 install -y -q qemu-system-x86 qemu-utils genisoimage
+      fi
+      [ -f "$HOME/.ssh/id_ed25519" ] || ssh-keygen -q -t ed25519 -N '' -f "$HOME/.ssh/id_ed25519"
+    - make hub-vm
+  after_script:
+    - |
+      if [ "$CI_JOB_STATUS" = failed ]; then tail -n 200 .hub-vm/console.log || true; fi
+      # A VM left behind by a failed run would hold the SSH port of the next.
+      [ -f .hub-vm/qemu.pid ] && kill "$(cat .hub-vm/qemu.pid)" 2>/dev/null || true
+
+release-config:
+  extends: .docker-plugins
+  variables:
+    GIT_DEPTH: 0 # the diff against the base below
+  script:
+    - |
+      d="$HOME/.local/goreleaser/$GORELEASER_VERSION"
+      if [ ! -x "$d/goreleaser" ]; then
+        t="$(mktemp)"
+        curl -fsSLo "$t" "https://github.com/goreleaser/goreleaser/releases/download/${GORELEASER_VERSION}/goreleaser_Linux_x86_64.tar.gz"
+        echo "$GORELEASER_SHA256  $t" | sha256sum -c -
+        mkdir -p "$d" && tar -xzf "$t" -C "$d" goreleaser && rm -f "$t"
+      fi
+      "$d/goreleaser" check
+    # release.yml builds gravel-postgres only when deploy/postgres/ changed, so a change there (or to
+    # release.yml) runs the same multi-arch build here, without pushing.
+    - |
+      base="${CI_MERGE_REQUEST_DIFF_BASE_SHA:-$CI_COMMIT_BEFORE_SHA}"
+      if git cat-file -e "${base}^{commit}" 2>/dev/null && git diff --quiet "$base" HEAD -- deploy/postgres .github/workflows/release.yml; then
+        echo "deploy/postgres and release.yml unchanged: no gravel-postgres build"
+        exit 0
+      fi
+      docker run --privileged --rm "$BINFMT_IMAGE" --install arm64
+      docker buildx create --name "gravel-$CI_JOB_ID" --driver docker-container >/dev/null
+      docker buildx build --builder "gravel-$CI_JOB_ID" --platform linux/amd64,linux/arm64 \
+        -f deploy/postgres/Containerfile deploy/postgres
+  after_script:
+    - |
+      export DOCKER_CONFIG="$HOME/.local/docker-cli/buildx-${BUILDX_VERSION}-compose-${COMPOSE_VERSION}"
+      docker buildx rm "gravel-$CI_JOB_ID" >/dev/null 2>&1 || true
+
+# Every non-merge commit in the merge request carries "Signed-off-by: <author name> <author email>"
+# (CONTRIBUTING.md). Renovate signs off as its author, so its commits pass like anyone's.
+dco:
+  rules:
+    - if: $CI_PIPELINE_SOURCE == "merge_request_event"
+  variables:
+    GIT_DEPTH: 0
+  script:
+    - |
+      git cat-file -e "${CI_MERGE_REQUEST_DIFF_BASE_SHA}^{commit}"
+      range="${CI_MERGE_REQUEST_DIFF_BASE_SHA}..${CI_COMMIT_SHA}"
+      total="$(git rev-list --count "$range")"
+      [ "$total" -gt 0 ] || { echo "No commits in the merge request ($range); nothing to check."; exit 1; }
+      bad=0
+      for c in $(git rev-list --no-merges "$range"); do
+        name="$(git show -s --format=%an "$c")"
+        email="$(git show -s --format=%ae "$c")"
+        subject="$(git show -s --format=%s "$c")"
+        if git show -s --format=%B "$c" | sed 's/[[:space:]]*$//' | grep -Fxqi "Signed-off-by: $name <$email>"; then
+          echo "ok   ${c:0:12}: $subject"
+        else
+          echo "${c:0:12} \"$subject\" has no 'Signed-off-by: $name <$email>'"
+          bad=1
+        fi
+      done
+      if [ "$bad" -ne 0 ]; then
+        echo "Sign off every commit (git commit -s); to fix the last N: git rebase --signoff HEAD~N, then push with --force-with-lease. See CONTRIBUTING.md."
+        exit 1
+      fi

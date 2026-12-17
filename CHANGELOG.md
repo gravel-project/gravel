@@ -10,6 +10,7 @@ patch release is everything else.
 
 ### Added
 
+- A GitLab pipeline (`.gitlab-ci.yml`) ahead of development moving to the maintainer's GitLab: every `ci.yml` job under the same name (`images` for `image`, a GitLab keyword), and in merge requests the DCO sign-off, the Conventional title and the changelog rule. The tools are fetched once per runner machine and checked by SHA-256 or digest; `hub-vm` runs on machines with nested KVM. `.github/scripts/proto-breaking.sh` also reads the `breaking` label from GitLab (`LABELS`); `TestPostgresPinsAgree` checks the pipeline's Postgres digest too; and `deploy/observability/check.sh` waits for Grafana's Prometheus data source to answer (Grafana reports healthy before its plugins are registered: up to 5 s on the runners) and prints its pod's warnings, errors and last lines when it fails, before the pod is removed. Releases, the images from `main` and `mirror.yml` stay on GitHub; on GitHub this file does nothing.
 - ADR-0032 (proposed; accepted when merged): the telemetry store beside the hub, from the sixteen-day trials on Hidden Token Gaming's hub (hidden-token-gaming/deploy#201). VictoriaMetrics as the metrics store with `vmalert` and Alertmanager for the rules, Grafana out of the tiers' defaults and into a profile, VictoriaLogs where a tier has logs, `vmagent` pushing a fleet's copy to a centre that forces the `hub` label. The numbers are in the ADR; #209 and #212 build it.
 
 ### Changed

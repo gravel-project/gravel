@@ -27,7 +27,7 @@ func TestPostgresPinsAgree(t *testing.T) {
 		t.Fatalf("postgres/Containerfile does not build on %s@sha256:…", image)
 	}
 	digest := m[1]
-	for _, path := range []string{"quadlet/gravel-postgres.container", "observability/check.sh", "../.github/workflows/ci.yml"} {
+	for _, path := range []string{"quadlet/gravel-postgres.container", "observability/check.sh", "../.github/workflows/ci.yml", "../.gitlab-ci.yml"} {
 		text := read(path)
 		if strings.Contains(text, "public.ecr.aws") {
 			t.Errorf("%s pulls from public.ecr.aws; use %s", path, image)

@@ -83,6 +83,14 @@ CI also builds the images, runs the backup restore drill and the dashboards agai
 checks the release configuration and runs `buf breaking` against `main`. Those need more than a
 laptop usually has; CI tells you if one fails.
 
+**Where the checks run.** The same jobs run in two places: `.github/workflows/ci.yml` and
+`pr-checks.yml` on GitHub, and `.gitlab-ci.yml` on the maintainer's GitLab, where day-to-day
+development is moving. GitLab's pipeline runs every `ci.yml` job under the same name (`image` is
+`images` there: GitLab keeps that name for a keyword), plus the sign-off, title and changelog rules
+for a merge request. Releases, the images from `main` and the weekly image mirror stay on GitHub,
+since they sign with GitHub's OIDC identity and publish to GitHub's registry
+([docs/releasing.md](docs/releasing.md)).
+
 ## Design rules
 
 CLAUDE.md holds the full list; these are the ones a change most often meets:
